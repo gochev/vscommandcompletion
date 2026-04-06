@@ -40,6 +40,7 @@ export function activate(context: vscode.ExtensionContext) {
             document.uri,
             actionRange
           );
+
           
           console.log('Re-fetched', codeActions?.length || 0, 'code actions without filter');
           
@@ -185,12 +186,15 @@ export function activate(context: vscode.ExtensionContext) {
 export function deactivate() {}
 
 class CommandCompletionProvider implements vscode.CompletionItemProvider {
-  async provideCompletionItems(
+  private cache = new Map<string, { items: vscode.CompletionItem[], timestamp: number }>();
+  private readonly CACHE_TTL = 2000; // 2 seconds cache
+
+  provideCompletionItems(
     document: vscode.TextDocument,
     position: vscode.Position,
     token: vscode.CancellationToken,
     context: vscode.CompletionContext
-  ): Promise<vscode.CompletionItem[]> {
+  ): vscode.ProviderResult<vscode.CompletionItem[] | vscode.CompletionList> {
     console.log('Command completion triggered at position:', position);
     
     const line = document.lineAt(position).text;
@@ -210,32 +214,85 @@ class CommandCompletionProvider implements vscode.CompletionItemProvider {
     const actionPosition = position.translate(0, -dotCount);
     const range = new vscode.Range(actionPosition, actionPosition);
 
+    // Check cache first
+    const cacheKey = `${document.uri.toString()}:${actionPosition.line}:${actionPosition.character}`;
+    const cached = this.cache.get(cacheKey);
+    if (cached && Date.now() - cached.timestamp < this.CACHE_TTL) {
+      console.log('Using cached completion items');
+      return cached.items;
+    }
+
+    // Return a promise that resolves asynchronously
+    // This allows other completion providers to show their results first
+    const resultPromise = this.getCompletionItemsAsync(document, position, actionPosition, range, dotCount, token);
+    
+    // Cache the result
+    resultPromise.then(items => {
+      if (!token.isCancellationRequested && items.length > 0) {
+        this.cache.set(cacheKey, { items, timestamp: Date.now() });
+        // Clean up old cache entries
+        if (this.cache.size > 50) {
+          const oldestKey = this.cache.keys().next().value;
+          if (oldestKey) {
+            this.cache.delete(oldestKey);
+          }
+        }
+      }
+    });
+
+    return resultPromise;
+  }
+
+  private async getCompletionItemsAsync(
+    document: vscode.TextDocument,
+    position: vscode.Position,
+    actionPosition: vscode.Position,
+    range: vscode.Range,
+    dotCount: number,
+    token: vscode.CancellationToken
+  ): Promise<vscode.CompletionItem[]> {
     const completionItems: vscode.CompletionItem[] = [];
 
     try {
-      // 1. Get Code Actions (Quick Fixes and Refactorings)
-      const codeActions = await vscode.commands.executeCommand<vscode.CodeAction[]>(
+      // Check for cancellation before expensive operations
+      if (token.isCancellationRequested) {
+        console.log('Completion cancelled before fetching actions');
+        return [];
+      }
+
+      // Add timeout to prevent blocking for too long
+      const timeoutPromise = new Promise<vscode.CodeAction[]>((resolve) => {
+        setTimeout(() => {
+          console.log('Code action fetch timed out');
+          resolve([]);
+        }, 1000); // 1 second timeout
+      });
+
+      // 1. Get Code Actions (Quick Fixes and Refactorings) with timeout
+      const codeActionsPromise = vscode.commands.executeCommand<vscode.CodeAction[]>(
         'vscode.executeCodeActionProvider',
         document.uri,
         range
       );
+
+      const codeActions = await Promise.race([codeActionsPromise, timeoutPromise]);
+      
+      if (token.isCancellationRequested) {
+        console.log('Completion cancelled after fetching actions');
+        return [];
+      }
       
       console.log('Found', codeActions?.length || 0, 'code actions');
 
       if (codeActions) {
         for (const action of codeActions) {
-          console.log('Action:', action.title, '- Has edit:', !!action.edit, '- Has command:', !!action.command, '- Disabled:', !!action.disabled);
-          
           // Filter out lazy actions that will never work
-          // These are actions with no edit and no command
           if (!action.edit && !action.command) {
-            console.log('Skipping lazy action:', action.title);
             continue;
           }
           
           // Filter out "Source Actions..." as it just opens a menu
           if (action.title === 'Source Actions...') {
-            console.log('Skipping Source Actions menu');
             continue;
           }
           
@@ -263,8 +320,13 @@ class CommandCompletionProvider implements vscode.CompletionItemProvider {
         }
       }
 
-      // 2. Add Navigation Commands
-      const navigationCommands = await this.getNavigationCommands(document, actionPosition);
+      if (token.isCancellationRequested) {
+        console.log('Completion cancelled before navigation');
+        return completionItems;
+      }
+
+      // 2. Add Navigation Commands (only if not cancelled)
+      const navigationCommands = await this.getNavigationCommands(document, actionPosition, token);
       completionItems.push(...navigationCommands.map(cmd => {
         const item = new vscode.CompletionItem(
           cmd.label,
@@ -355,11 +417,16 @@ class CommandCompletionProvider implements vscode.CompletionItemProvider {
 
   private async getNavigationCommands(
     document: vscode.TextDocument,
-    position: vscode.Position
+    position: vscode.Position,
+    token: vscode.CancellationToken
   ): Promise<Array<{ label: string; detail: string; command: vscode.Command }>> {
     const commands: Array<{ label: string; detail: string; command: vscode.Command }> = [];
 
     try {
+      // Check for cancellation
+      if (token.isCancellationRequested) {
+        return commands;
+      }
       // Check if there's a symbol at the current position or just before it
       let wordRange = document.getWordRangeAtPosition(position);
       console.log('Navigation - word range at position:', wordRange, 'position:', position);
@@ -381,12 +448,35 @@ class CommandCompletionProvider implements vscode.CompletionItemProvider {
       
       console.log('Found word at position, checking for navigation options');
 
-      // Go to Definition
-      const definitions = await vscode.commands.executeCommand<vscode.Location[]>(
-        'vscode.executeDefinitionProvider',
-        document.uri,
-        position
-      );
+      // Fetch all navigation providers in parallel with timeout
+      const timeout = 500; // 500ms timeout for navigation commands
+      const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), timeout));
+
+      const [definitions, typeDefinitions, implementations, references] = await Promise.all([
+        Promise.race([
+          vscode.commands.executeCommand<vscode.Location[]>('vscode.executeDefinitionProvider', document.uri, position),
+          timeoutPromise
+        ]),
+        Promise.race([
+          vscode.commands.executeCommand<vscode.Location[]>('vscode.executeTypeDefinitionProvider', document.uri, position),
+          timeoutPromise
+        ]),
+        Promise.race([
+          vscode.commands.executeCommand<vscode.Location[]>('vscode.executeImplementationProvider', document.uri, position),
+          timeoutPromise
+        ]),
+        Promise.race([
+          vscode.commands.executeCommand<vscode.Location[]>('vscode.executeReferenceProvider', document.uri, position),
+          timeoutPromise
+        ])
+      ]);
+
+      // Check cancellation after fetching
+      if (token.isCancellationRequested) {
+        return commands;
+      }
+
+      // Add commands based on results
       if (definitions && definitions.length > 0) {
         commands.push({
           label: 'Go to Definition',
@@ -396,14 +486,17 @@ class CommandCompletionProvider implements vscode.CompletionItemProvider {
             title: 'Go to Definition'
           }
         });
+
+        commands.push({
+          label: 'Peek Definition',
+          detail: 'Navigation',
+          command: {
+            command: 'editor.action.peekDefinition',
+            title: 'Peek Definition'
+          }
+        });
       }
 
-      // Go to Type Definition
-      const typeDefinitions = await vscode.commands.executeCommand<vscode.Location[]>(
-        'vscode.executeTypeDefinitionProvider',
-        document.uri,
-        position
-      );
       if (typeDefinitions && typeDefinitions.length > 0) {
         commands.push({
           label: 'Go to Type Definition',
@@ -415,12 +508,6 @@ class CommandCompletionProvider implements vscode.CompletionItemProvider {
         });
       }
 
-      // Go to Implementation
-      const implementations = await vscode.commands.executeCommand<vscode.Location[]>(
-        'vscode.executeImplementationProvider',
-        document.uri,
-        position
-      );
       if (implementations && implementations.length > 0) {
         commands.push({
           label: 'Go to Implementation',
@@ -432,12 +519,6 @@ class CommandCompletionProvider implements vscode.CompletionItemProvider {
         });
       }
 
-      // Find All References
-      const references = await vscode.commands.executeCommand<vscode.Location[]>(
-        'vscode.executeReferenceProvider',
-        document.uri,
-        position
-      );
       if (references && references.length > 0) {
         commands.push({
           label: 'Find All References',
@@ -449,19 +530,7 @@ class CommandCompletionProvider implements vscode.CompletionItemProvider {
         });
       }
 
-      // Peek Definition
-      if (definitions && definitions.length > 0) {
-        commands.push({
-          label: 'Peek Definition',
-          detail: 'Navigation',
-          command: {
-            command: 'editor.action.peekDefinition',
-            title: 'Peek Definition'
-          }
-        });
-      }
-
-      // Rename Symbol
+      // Always add Rename Symbol (doesn't need checking)
       commands.push({
         label: 'Rename Symbol',
         detail: 'Refactoring',

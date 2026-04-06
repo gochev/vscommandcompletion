@@ -1,0 +1,99 @@
+================================================================================
+COMMAND COMPLETION EXTENSION - QUICK START
+================================================================================
+
+BUILD AND INSTALL FOR TESTING
+================================================================================
+
+1. Install vsce (one-time):
+   npm install -g @vscode/vsce
+
+2. Build the extension:
+   cd /Users/naydengochev/Projects/vscommandcompletion
+   npm install
+   npm run compile
+   vsce package
+
+3. Install in VSCode/Cursor:
+   - Open VSCode or Cursor
+   - Press Cmd+Shift+P (Mac) or Ctrl+Shift+P (Windows/Linux)
+   - Type: "Extensions: Install from VSIX"
+   - Select the .vsix file (command-completion-0.1.0.vsix)
+   - Reload window
+
+4. Test it:
+   - Open a Java or TypeScript file
+   - Type some code
+   - Type . after a variable
+   - See commands in autocomplete!
+
+================================================================================
+PUBLISH TO MARKETPLACE (AFTER TESTING)
+================================================================================
+
+1. Create accounts:
+   - Microsoft account
+   - Azure DevOps organization (dev.azure.com)
+   - Personal Access Token with "Marketplace (Manage)" scope
+
+2. Create publisher:
+   - Go to https://marketplace.visualstudio.com/manage
+   - Create new publisher
+
+3. Update package.json:
+   - Change "your-publisher-name" to your actual publisher name
+   - Change repository URL to your GitHub repo
+
+4. Publish:
+   vsce login your-publisher-name
+   vsce publish
+
+5. Done! Extension is now on VSCode Marketplace and works in Cursor too!
+
+================================================================================
+BEFORE PUBLISHING CHECKLIST
+================================================================================
+
+[ ] Test for 3-7 days with real projects
+[ ] Create GitHub repository
+[ ] Update package.json with repository URL
+[ ] Update package.json with publisher name
+[ ] (Optional) Create icon.png (128x128)
+[ ] (Optional) Record demo GIF
+[ ] Update README with screenshots
+[ ] Test in both VSCode and Cursor
+
+================================================================================
+FILES YOU NEED TO UPDATE
+================================================================================
+
+package.json:
+  - "publisher": "your-actual-publisher-name"
+  - "repository": { "url": "https://github.com/yourusername/vscommandcompletion.git" }
+
+README.md:
+  - Add screenshots or GIF demo (optional but recommended)
+
+================================================================================
+TROUBLESHOOTING
+================================================================================
+
+"vsce: command not found"
+→ npm install -g @vscode/vsce
+
+Extension not working after install
+→ Reload window: Cmd+Shift+P → "Developer: Reload Window"
+
+Commands not showing
+→ Check Debug Console: View → Output → Extension Host
+
+================================================================================
+USEFUL LINKS
+================================================================================
+
+VSCode Marketplace: https://marketplace.visualstudio.com
+Publisher Management: https://marketplace.visualstudio.com/manage
+Azure DevOps: https://dev.azure.com
+vsce Documentation: https://code.visualstudio.com/api/working-with-extensions/publishing-extension
+
+================================================================================

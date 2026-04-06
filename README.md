@@ -8,8 +8,9 @@ A VSCode/Cursor extension that brings IDE commands into your autocomplete menu. 
 
 - **Postfix Completion**: Type `.` after code to see available commands
 - **Smart Filtering**: Only shows commands that actually work (filters out non-functional actions)
-- **Language Agnostic**: Works with Java, TypeScript, JavaScript, Python, Go, and more
-- **Non-Intrusive**: Commands appear after normal autocomplete suggestions
+- **Language Agnostic**: Works with Java, TypeScript, JavaScript, Python, Go, Dart, and more
+- **Non-Intrusive**: Commands appear after normal autocomplete suggestions (doesn't block them!)
+- **Fast & Cached**: Results are cached and fetched with timeouts to prevent blocking
 - **Clean Execution**: Automatically removes dots when executing commands
 
 ## 🚀 Usage
